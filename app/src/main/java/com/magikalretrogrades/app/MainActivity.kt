@@ -79,6 +79,7 @@ import io.github.cosinekitty.astronomy.illumination as moonIllumination
 import io.github.cosinekitty.astronomy.moonPhase
 import io.github.cosinekitty.astronomy.moonQuartersAfter
 import io.github.cosinekitty.astronomy.searchMoonPhase
+import io.github.cosinekitty.astronomy.seasons
 
 private val Ink = Color(0xFF100B18)
 private val Panel = Color(0xFF21172E)
@@ -418,6 +419,88 @@ private fun DisplayZonePicker(selectedId: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
+@Composable
+private fun SkyNotificationControls(context: Context, feed: RetrogradeFeed?) {
+    var enabled by remember { mutableStateOf(SkyNotifications.isEnabled(context)) }
+    var hemisphere by remember { mutableStateOf(SkyNotifications.hemisphere(context)) }
+    var permissionDenied by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            permissionDenied = false
+            SkyNotifications.setEnabled(context, true)
+            enabled = true
+        } else {
+            permissionDenied = true
+        }
+    }
+    LaunchedEffect(enabled, feed) {
+        if (enabled) SkyNotifications.schedule(context, feed)
+    }
+
+    Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text("SKY EVENT NOTIFICATIONS", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text(
+                "Get device alerts when planets enter or leave retrograde, at each New Moon, and on all eight Sabbats.",
+                color = Muted, fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+            )
+            Button(
+                onClick = {
+                    if ((enabled && !SkyNotifications.hasNotificationPermission(context)) || permissionDenied) {
+                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    } else if (enabled) {
+                        SkyNotifications.setEnabled(context, false)
+                        enabled = false
+                    } else if (Build.VERSION.SDK_INT >= 33 && !SkyNotifications.hasNotificationPermission(context)) {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        SkyNotifications.setEnabled(context, true)
+                        enabled = true
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Ink),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    when {
+                        enabled && !SkyNotifications.hasNotificationPermission(context) -> "Allow notifications in Android settings"
+                        enabled -> "Turn off event notifications"
+                        else -> "Enable event notifications"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (permissionDenied) {
+                Text("Android notification permission is needed for alerts. You can allow it in this app's notification settings.",
+                    color = Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
+            } else if (enabled && SkyNotifications.hasNotificationPermission(context)) {
+                Text("Notifications are on. Sabbat dates follow your device location in Auto mode.",
+                    color = Lilac, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
+            }
+            Text("SABBAT HEMISPHERE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 13.dp, bottom = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Auto", "Northern", "Southern").forEach { value ->
+                    FilterChip(
+                        selected = hemisphere == value,
+                        onClick = {
+                            hemisphere = value
+                            SkyNotifications.setHemisphere(context, value)
+                            SkyNotifications.scheduleSabbats(context)
+                        },
+                        label = { Text(value, fontSize = 10.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PanelLight, selectedLabelColor = Lilac, labelColor = Muted
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun RetrogradesPage() {
     var openPlanet by remember { mutableStateOf<String?>(null) }
     var feed by remember { mutableStateOf<RetrogradeFeed?>(null) }
@@ -447,6 +530,7 @@ private fun RetrogradesPage() {
     }
     PageColumn {
         SectionIntro("Planetary retrogrades", "Explore each planet's symbolism and reflective practices.")
+        SkyNotificationControls(context, feed)
         InfoCard("LIVE PLANET TRACKER", "NASA/JPL Horizons estimates geocentric motion when you refresh. Results are cached for up to 12 hours. Station times are interpolated from two-day samples and shown in your selected local time zone. If a body cannot refresh, its built-in station dates remain available.")
         when {
             loading -> InfoCard("UPDATING THE SKY", "Fetching planetary positions from NASA/JPL Horizons…")
@@ -927,16 +1011,25 @@ private val sabbats = listOf(
 
 @Composable
 private fun WheelPage() {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var selected by remember { mutableIntStateOf(1) }
-    var southernHemisphere by remember { mutableStateOf(false) }
+    var sabbatHemisphere by remember { mutableStateOf(SkyNotifications.hemisphere(context)) }
     PageColumn {
         SectionIntro("Wheel of the Year", "Eight seasonal celebrations, rituals, and reflections.")
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Northern hemisphere" to false, "Southern hemisphere" to true).forEach { (label, isSouthern) ->
-                FilterChip(selected = southernHemisphere == isSouthern, onClick = { southernHemisphere = isSouthern }, label = { Text(label, fontSize = 10.sp) },
+            listOf("Auto" to "Auto", "Northern" to "Northern", "Southern" to "Southern").forEach { (label, value) ->
+                FilterChip(selected = sabbatHemisphere == value, onClick = {
+                    sabbatHemisphere = value
+                    SkyNotifications.setHemisphere(context, value)
+                    SkyNotifications.scheduleSabbats(context)
+                }, label = { Text(label, fontSize = 10.sp) },
                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = PanelLight, selectedLabelColor = Lilac, labelColor = Muted))
             }
         }
+        Text(
+            if (sabbatHemisphere == "Auto") "Auto follows your device location or region." else "Showing " + sabbatHemisphere.lowercase() + " hemisphere dates.",
+            color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 6.dp)
+        )
         WheelGraphic(Modifier.fillMaxWidth().height(300.dp)) { selected = it }
         Text("CHOOSE A SABBAT", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 1.3.sp, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
@@ -963,7 +1056,7 @@ private fun WheelPage() {
         Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp)) {
                 Text("${chosen.symbol}  ${chosen.name}", color = Lilac, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (southernHemisphere) chosen.southDate else chosen.northDate, color = Gold, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+                Text(if (sabbatHemisphere == "Southern" || (sabbatHemisphere == "Auto" && SkyNotifications.isSouthernHemisphere(context))) chosen.southDate else chosen.northDate, color = Gold, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
                 InfoLine("THEME", chosen.theme)
                 InfoLine("ACTIVITY TO TRY", chosen.practice)
                 InfoLine("RITUAL", chosen.ritualName)
