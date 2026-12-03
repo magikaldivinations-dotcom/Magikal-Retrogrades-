@@ -419,7 +419,6 @@ private fun DisplayZonePicker(selectedId: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
-@Composable
 private fun SkyNotificationControls(context: Context, feed: RetrogradeFeed?) {
     var enabled by remember { mutableStateOf(SkyNotifications.isEnabled(context)) }
     var hemisphere by remember { mutableStateOf(SkyNotifications.hemisphere(context)) }
@@ -501,6 +500,7 @@ private fun SkyNotificationControls(context: Context, feed: RetrogradeFeed?) {
     }
 }
 
+@Composable
 private fun RetrogradesPage() {
     var openPlanet by remember { mutableStateOf<String?>(null) }
     var feed by remember { mutableStateOf<RetrogradeFeed?>(null) }
